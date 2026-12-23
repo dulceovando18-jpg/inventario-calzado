@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Inventario Familiar</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 14px; background: #f4f6f8; color: #1f2937; }
+    .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+    h2 { margin: 0 0 10px 0; font-size: 18px; color: #111827; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; color: #374151; }
+    input, select { width: 100%; padding: 11px; margin-top: 4px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 15px; background: #fff; }
+    button, .btn-file { display: block; text-align: center; width: 100%; padding: 12px; margin-top: 10px; border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-scan { background: #059669; color: #fff; }
+    .btn-photo { background: #4b5563; color: #fff; }
+    .btn-stop { background: #dc2626; color: #fff; }
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+    .btn-tab { margin: 0; padding: 9px; font-size: 13px; background: #e5e7eb; color: #111827; }
+    .btn-tab.active { background: #111827; color: #fff; }
+    #reader { width: 100%; margin-top: 10px; border-radius: 10px; overflow: hidden; }
+    .prod-info { background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px; border-radius: 8px; margin-top: 10px; font-size: 14px; }
+    .msg { padding: 10px; border-radius: 8px; margin-top: 10px; font-size: 14px; font-weight: 600; display: none; }
+    .msg.ok { display: block; background: #d1fae5; color: #065f46; }
+    .msg.err { display: block; background: #fee2e2; color: #991b1b; }
+    .hist-item { border-bottom: 1px solid #e5e7eb; padding: 8px 0; font-size: 13px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <label style="margin-top:0;">¿Quién atiende hoy?</label>
+    <input type="text" id="responsable" placeholder="Ej. Dulce, Mami, Papá">
+  </div>
+
+  <div class="tabs">
+    <button class="btn-tab active" onclick="cambiarTab('movimientos', this)">📦 Movimientos</button>
+    <button class="btn-tab" onclick="cambiarTab('nuevo', this)">➕ Nuevo Par</button>
+    <button class="btn-tab" onclick="cambiarTab('deudas', this)">📒 Fiados</button>
+  </div>
+
+  <!-- MOVIMIENTOS -->
+  <div id="tab-movimientos" class="card">
+    <h2>Registrar Operación</h2>
+    <label>Código de barra (EAN) o SKU</label>
+    <input type="text" id="codigoInput" placeholder="4068812819476 o JR9050">
+    <button class="btn-primary" onclick="buscar()">🔍 Buscar producto</button>
+    <button class="btn-scan" id="btnIniciarScan" onclick="iniciarEscaner()">📷 Escanear en vivo</button>
+    <button class="btn-stop hidden" id="btnDetenerScan" onclick="detenerEscaner()">✖ Cerrar cámara</button>
+    <label class="btn-file btn-photo">
+      📸 Tomar foto del código
+      <input type="file" accept="image/*" capture="environment" class="hidden" onchange="escanearFoto(event)">
+    </label>
+    <div id="reader" class="hidden"></div>
+
+    <div id="productoEncontrado" class="prod-info hidden"></div>
+
+    <div id="formMovimiento" class="hidden">
+      <label>Tipo de movimiento</label>
+      <select id="tipoMov" onchange="toggleCamposFiado()">
+        <option value="Venta">Venta (Sale stock)</option>
+        <option value="Entrada">Entrada (Llega stock)</option>
+        <option value="Devolucion">Devolución (Regresa stock)</option>
+        <option value="Cambio_Sale">Cambio - Sale par</option>
+        <option value="Cambio_Entra">Cambio - Entra par</option>
+      </select>
+
+      <label>Cantidad</label>
+      <input type="number" id="cantidadMov" value="1" min="1">
+
+      <label>Monto total (Q)</label>
+      <input type="number" id="montoMov" step="0.01" value="0">
+
+      <label>Método de pago</label>
+      <select id="metodoPago" onchange="toggleCamposFiado()">
+        <option value="Efectivo">Efectivo</option>
+        <option value="Tarjeta">Tarjeta</option>
+        <option value="Transferencia">Transferencia</option>
+        <option value="Fiado">Fiado</option>
+      </select>
+
+      <div id="bloqueCliente" class="hidden">
+        <label>Nombre del cliente (Obligatorio para fiado)</label>
+        <input type="text" id="clienteMov" placeholder="Nombre y apellido">
+      </div>
+
+      <label>Ref. Cambio (Opcional)</label>
+      <input type="text" id="refCambio" placeholder="Ej. CAMBIO-001">
+
+      <button class="btn-primary" onclick="guardarMovimiento()">💾 Guardar movimiento</button>
+    </div>
+    <div id="msgMov" class="msg"></div>
+  </div>
+
+  <!-- NUEVO PAR -->
+  <div id="tab-nuevo" class="card hidden">
+    <h2>Registrar Nuevo Producto</h2>
+    <label>Código de barra (EAN-13)</label>
+    <input type="text" id="nCodigo" placeholder="Ej. 4068812819476">
+    <label>SKU / Estilo</label>
+    <input type="text" id="nSku" placeholder="Ej. JR9050">
+    <label>Marca</label>
+    <input type="text" id="nMarca" placeholder="Adidas, Joma, Pirma...">
+    <label>Modelo</label>
+    <input type="text" id="nModelo" placeholder="Ej. F50 CLUB TF">
+    <label>Talla</label>
+    <input type="text" id="nTalla" placeholder="Ej. US 10">
+    <label>Precio de venta (Q)</label>
+    <input type="number" id="nPrecio" step="0.01" placeholder="Ej. 450">
+    <button class="btn-primary" onclick="guardarNuevoProducto()">➕ Guardar en Catálogo</button>
+    <div id="msgNuevo" class="msg"></div>
+  </div>
+
+  <!-- FIADOS -->
+  <div id="tab-deudas" class="card hidden">
+    <h2>Consultar Fiados y Abonar</h2>
+    <label>Nombre del cliente</label>
+    <input type="text" id="buscarClienteInput" placeholder="Buscar cliente...">
+    <button class="btn-primary" onclick="buscarDeuda()">🔎 Ver saldo e historial</button>
+
+    <div id="resumenDeuda" class="prod-info hidden"></div>
+    <div id="formAbono" class="hidden">
+      <label>Monto del abono (Q)</label>
+      <input type="number" id="abonoMonto" step="0.01" placeholder="0.00">
+      <label>Método de pago</label>
+      <select id="abonoMetodo">
+        <option value="Efectivo">Efectivo</option>
+        <option value="Transferencia">Transferencia</option>
+        <option value="Tarjeta">Tarjeta</option>
+      </select>
+      <button class="btn-scan" onclick="guardarAbono()">💵 Registrar Abono</button>
+    </div>
+    <div id="historialDeuda"></div>
+    <div id="msgDeuda" class="msg"></div>
+  </div>
+
+  <script>
+    // PEGA AQUÍ TU URL /exec DE APPS SCRIPT
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzR2QG6mMWoBdOHJKGOzRIu1Q9icsRYkBPuNRXRc_S0DXznQBkXP2CxrmTPchdnjI57/exec';
+
+    let productoActual = null;
+    let html5QrCode = null;
+
+    async function apiGet(params) {
+      const url = new URL(API_URL);
+      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+      const resp = await fetch(url.toString());
+      return resp.json();
+    }
+
+    async function apiPost(payload) {
+      // text/plain evita preflight CORS estricto con Apps Script
+      const resp = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    }
+
+    function cambiarTab(tab, btn) {
+      detenerEscaner();
+      document.querySelectorAll('[id^="tab-"]').forEach(el => el.classList.add('hidden'));
+      document.getElementById('tab-' + tab).classList.remove('hidden');
+      document.querySelectorAll('.btn-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    function mostrarMsg(id, texto, ok) {
+      const el = document.getElementById(id);
+      el.textContent = texto;
+      el.className = 'msg ' + (ok ? 'ok' : 'err');
+      setTimeout(() => { el.className = 'msg'; }, 5000);
+    }
+
+    function toggleCamposFiado() {
+      const tipo = document.getElementById('tipoMov').value;
+      const metodo = document.getElementById('metodoPago').value;
+      document.getElementById('bloqueCliente').classList.toggle('hidden', !(tipo === 'Venta' && metodo === 'Fiado'));
+    }
+
+    function iniciarEscaner() {
+      document.getElementById('reader').classList.remove('hidden');
+      document.getElementById('btnIniciarScan').classList.add('hidden');
+      document.getElementById('btnDetenerScan').classList.remove('hidden');
+
+      html5QrCode = new Html5Qrcode('reader');
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 260, height: 130 } },
+        (decodedText) => {
+          document.getElementById('codigoInput').value = decodedText;
+          detenerEscaner();
+          buscar();
+        },
+        () => {}
+      ).catch(err => {
+        mostrarMsg('msgMov', 'Error de cámara: ' + err, false);
+        detenerEscaner();
+      });
+    }
+
+    function detenerEscaner() {
+      if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {});
+      }
+      document.getElementById('reader').classList.add('hidden');
+      document.getElementById('btnIniciarScan').classList.remove('hidden');
+      document.getElementById('btnDetenerScan').classList.add('hidden');
+    }
+
+    async function escanearFoto(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const scanner = new Html5Qrcode('reader');
+      try {
+        const codigo = await scanner.scanFile(file, true);
+        document.getElementById('codigoInput').value = codigo;
+        buscar();
+      } catch (err) {
+        mostrarMsg('msgMov', 'No se pudo leer el código en la foto. Intenta acercar más.', false);
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    async function buscar() {
+      const codigo = document.getElementById('codigoInput').value.trim();
+      if (!codigo) return;
+      document.getElementById('productoEncontrado').classList.add('hidden');
+      document.getElementById('formMovimiento').classList.add('hidden');
+
+      try {
+        const res = await apiGet({ action: 'buscar', q: codigo });
+        if (!res.encontrado) {
+          mostrarMsg('msgMov', 'No encontrado. Regístralo en "Nuevo Par".', false);
+          document.getElementById('nCodigo').value = codigo;
+          return;
+        }
+        productoActual = res.resultados[0];
+        document.getElementById('productoEncontrado').innerHTML = `
+          <strong>${productoActual.marca} - ${productoActual.modelo}</strong><br>
+          Talla: ${productoActual.talla} | SKU: ${productoActual.sku}<br>
+          EAN: ${productoActual.codigo} | Stock actual: <strong>${productoActual.stock}</strong><br>
+          Precio sugerido: Q${productoActual.precio.toFixed(2)}
+        `;
+        document.getElementById('montoMov').value = productoActual.precio;
+        document.getElementById('productoEncontrado').classList.remove('hidden');
+        document.getElementById('formMovimiento').classList.remove('hidden');
+      } catch (err) {
+        mostrarMsg('msgMov', 'Error consultando inventario: ' + err.message, false);
+      }
+    }
+
+    async function guardarMovimiento() {
+      if (!productoActual) return;
+      const responsable = document.getElementById('responsable').value.trim() || 'Sin nombre';
+      const tipo = document.getElementById('tipoMov').value;
+      const metodoPago = document.getElementById('metodoPago').value;
+      const cliente = document.getElementById('clienteMov').value.trim();
+
+      if (tipo === 'Venta' && metodoPago === 'Fiado' && !cliente) {
+        mostrarMsg('msgMov', 'Escribe el nombre del cliente para el fiado.', false);
+        return;
+      }
+
+      const data = {
+        responsable,
+        tipo,
+        codigo: productoActual.codigo,
+        marca: productoActual.marca,
+        modelo: productoActual.modelo,
+        talla: productoActual.talla,
+        cantidad: document.getElementById('cantidadMov').value,
+        monto: document.getElementById('montoMov').value,
+        metodoPago,
+        cliente,
+        refCambio: document.getElementById('refCambio').value
+      };
+
+      try {
+        const res = await apiPost({ action: 'movimiento', data });
+        mostrarMsg('msgMov', res.mensaje, res.ok);
+        if (res.ok) {
+          document.getElementById('codigoInput').value = '';
+          document.getElementById('clienteMov').value = '';
+          document.getElementById('productoEncontrado').classList.add('hidden');
+          document.getElementById('formMovimiento').classList.add('hidden');
+        }
+      } catch (err) {
+        mostrarMsg('msgMov', 'Error guardando: ' + err.message, false);
+      }
+    }
+
+    async function guardarNuevoProducto() {
+      const data = {
+        codigo: document.getElementById('nCodigo').value,
+        sku: document.getElementById('nSku').value,
+        marca: document.getElementById('nMarca').value,
+        modelo: document.getElementById('nModelo').value,
+        talla: document.getElementById('nTalla').value,
+        precio: document.getElementById('nPrecio').value
+      };
+      if (!data.codigo || !data.marca) {
+        mostrarMsg('msgNuevo', 'Código de barra y Marca son obligatorios.', false);
+        return;
+      }
+      try {
+        const res = await apiPost({ action: 'nuevo_producto', data });
+        mostrarMsg('msgNuevo', res.mensaje, res.ok);
+        if (res.ok) ['nCodigo','nSku','nMarca','nModelo','nTalla','nPrecio'].forEach(id => document.getElementById(id).value = '');
+      } catch (err) {
+        mostrarMsg('msgNuevo', 'Error al guardar: ' + err.message, false);
+      }
+    }
+
+    async function buscarDeuda() {
+      const cliente = document.getElementById('buscarClienteInput').value.trim();
+      if (!cliente) return;
+      try {
+        const res = await apiGet({ action: 'cliente', nombre: cliente });
+        document.getElementById('resumenDeuda').innerHTML = `
+          <strong>Cliente:</strong> ${cliente}<br>
+          Total fiado: Q${res.cargos.toFixed(2)} | Abonos: Q${res.abonos.toFixed(2)}<br>
+          <strong>Saldo pendiente: Q${res.saldo.toFixed(2)}</strong>
+        `;
+        document.getElementById('resumenDeuda').classList.remove('hidden');
+        document.getElementById('formAbono').classList.remove('hidden');
+
+        const histDiv = document.getElementById('historialDeuda');
+        if (!res.historial || res.historial.length === 0) {
+          histDiv.innerHTML = '<p style="font-size:13px;color:#6b7280;">Sin movimientos registrados.</p>';
+          return;
+        }
+        histDiv.innerHTML = '<h3 style="font-size:14px;margin:12px 0 4px;">Historial</h3>' +
+          res.historial.map(h => `
+            <div class="hist-item">
+              <strong>${h.tipo} Q${h.monto.toFixed(2)}</strong> — ${h.fecha}<br>
+              ${h.detalle} <em>(por ${h.responsable})</em>
+            </div>
+          `).join('');
+      } catch (err) {
+        mostrarMsg('msgDeuda', 'Error consultando: ' + err.message, false);
+      }
+    }
+
+    async function guardarAbono() {
+      const cliente = document.getElementById('buscarClienteInput').value.trim();
+      const monto = document.getElementById('abonoMonto').value;
+      if (!cliente || !monto || Number(monto) <= 0) {
+        mostrarMsg('msgDeuda', 'Ingresa un monto válido.', false);
+        return;
+      }
+      try {
+        const res = await apiPost({
+          action: 'abono',
+          data: {
+            responsable: document.getElementById('responsable').value.trim() || 'Sin nombre',
+            cliente,
+            monto,
+            metodoPago: document.getElementById('abonoMetodo').value
+          }
+        });
+        mostrarMsg('msgDeuda', res.mensaje, res.ok);
+        if (res.ok) {
+          document.getElementById('abonoMonto').value = '';
+          buscarDeuda();
+        }
+      } catch (err) {
+        mostrarMsg('msgDeuda', 'Error registrando abono: ' + err.message, false);
+      }
+    }
+  </script>
+</body>
+</html>
